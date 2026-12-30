@@ -1,0 +1,34 @@
+{
+  "manifestVersion": 2,
+  "id": "change-review",
+  "name": "Change Review",
+  "license": "MIT",
+  "version": "0.2.2",
+  "description": "审查本地候选改动，可主动开启，自动向本机新 Bot 的 SOUL.md 追加审查规则。",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "change-review",
+        "title": "变更审查",
+        "icon": "layers",
+        "entry": "src/panel.ts",
+        "ui": "html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "bot-review",
+        "text": "Bot 追加已关闭",
+        "icon": "bot",
+        "tooltip": "在变更审查面板手动开启本次监听"
+      }
+    ]
+  },
+  "capabilities": []
+}
