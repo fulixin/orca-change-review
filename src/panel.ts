@@ -92,10 +92,10 @@ function node(parent: HTMLElement, tag: string, text = '', cls = '') {
   parent.append(e)
   return e
 }
-function button(p: HTMLElement, label: string, act: () => void, cls = '') {
+function button(p: HTMLElement, label: string, act: (event: MouseEvent) => void, cls = '') {
   const el = node(p, 'button', label, cls) as HTMLButtonElement
-  el.onclick = () => {
-    if (!busy && !el.disabled) act()
+  el.onclick = event => {
+    if (!busy && !el.disabled) act(event)
   }
   return el
 }
@@ -121,14 +121,16 @@ async function refresh(id = '', run?: () => Promise<string>) {
   if (busy) return
   busy = true
   root.setAttribute('aria-busy', 'true')
+  let reloadId = id
   try {
     active = run ? await run() : id
+    if (run) reloadId = active
     if (active) detail(await request<Detail>('get', { id: active }))
     else list(await request<Page>('list', { offset }))
   } catch (e) {
     root.replaceChildren()
     node(root, 'aside', String(e))
-    if (id && run) button(root, '重新加载审查', () => refresh(id))
+    if (id && run) button(root, '重新加载审查', () => refresh(reloadId))
     button(root, '重新加载队列', () => refresh())
   } finally {
     busy = false
@@ -253,46 +255,40 @@ function detail(t: Detail) {
   function action(
     p: HTMLElement,
     label: string,
-    op: string,
+    op: 'accept' | 'reject' | 'rollback' | 'recover',
     file?: number,
     block?: number,
   ) {
-    button(
+    const direct = op === 'rollback' ||
+      (op === 'accept' && (file === undefined || block !== undefined)) ||
+      (op === 'reject' && file === undefined)
+    const execute = () => {
+      control.disabled = true
+      void refresh(direct ? t.id : '', async () => {
+        const data: Record<string, string | number> = { id: t.id, rev: t.rev }
+        if (file !== undefined) data.file = file
+        if (block !== undefined) data.block = block
+        return (await request<Item>(op, data)).id
+      })
+    }
+    const control = button(
       p,
       label,
-      () => {
+      event => {
+        if (direct && event.detail > 1) return
         root.querySelector('aside.confirm')?.remove()
+        if (direct) return execute()
         const ask = node(
-          p,
-          'aside',
-          label +
-            '？' +
-            (op === 'reject'
-              ? '只更新记录。'
-              : op === 'rollback'
-                ? '生成新的待审任务。'
-                : '将修改项目磁盘文件。'),
+          p, 'aside',
+          label + '？' + (op === 'reject' ? '只更新记录。' : '将修改项目磁盘文件。'),
           'confirm',
         )
         button(ask, '取消', () => ask.remove())
-        button(
-          ask,
-          '确认',
-          () =>
-            refresh('', async () => {
-              const data: Record<string, string | number> = {
-                id: t.id,
-                rev: t.rev,
-              }
-              if (file !== undefined) data.file = file
-              if (block !== undefined) data.block = block
-              return (await request<Item>(op, data)).id
-            }),
-          'yes',
-        )
+        button(ask, '确认', execute, 'yes')
       },
       op === 'accept' ? 'yes' : op === 'reject' ? 'no' : '',
     )
+    return control
   }
   function choices(
     p: HTMLElement,
@@ -311,17 +307,9 @@ function detail(t: Detail) {
   const states = t.files.flatMap((f) => f.states)
   const pending = states.includes('待审')
   const batch = node(root, 'nav')
-  const acceptAll = button(batch, '接受全部待审', () => {
-    root.querySelector('aside.confirm')?.remove()
-    acceptAll.disabled = true
-    // Reload from the worker after a decision. Never replay a failed request.
-    void refresh(t.id, async () =>
-      (await request<Item>('accept', { id: t.id, rev: t.rev })).id,
-    )
-  }, 'yes')
-  acceptAll.disabled = !pending
-  if (pending) action(batch, '拒绝全部待审', 'reject')
-  if (states.includes('接受')) action(root, '创建回滚审查', 'rollback')
+  action(batch, '接受全部待审', 'accept').disabled = !pending
+  action(batch, '拒绝全部待审', 'reject').disabled = !pending
+  action(root, '创建回滚审查', 'rollback').disabled = !states.includes('接受')
   node(
     root,
     'h3',
@@ -367,6 +355,7 @@ function detail(t: Detail) {
         line(p, right, left, k + x + 1, true)
       }
       if (f.states[m] === '待审') choices(part, '本段', n, m)
+      else action(part, '接受本段', 'accept', n, m).disabled = true
     })
   })
   if (t.events.length) node(root, 'h3', '操作记录')

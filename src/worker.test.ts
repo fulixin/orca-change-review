@@ -70,6 +70,31 @@ test('concurrent batch accepts apply all pending files once and preserve rejecti
     assert.equal(readFileSync(body, 'utf8'), '示例乙')
     assert.equal(readFileSync(skipped, 'utf8'), 'original')
     assert.equal(readFileSync(join(home, 'new.txt'), 'utf8'), 'new')
+    // Two separate hunks. Accept only the first, then reject the rest.
+    const original = 'one\nkeep\ntwo\n'
+    writeFileSync(body, original)
+    const next = cli('begin', '--root', home, '--source', 'test', '--task', 'hunks', 'body.html')
+    writeFileSync(join(next.work, 'body.html'), 'ONE\nkeep\nTWO\n')
+    cli('submit', next.id)
+    const decide = async (op: string, id: string, rev: number, scope = {}) =>
+      JSON.parse(String(await worker.request('review', { op, id, rev, ...scope })))
+    const partial = await decide('accept', next.id, 0, { file: 0, block: 0 })
+    assert.equal(partial.accepted, 1)
+    assert.equal(partial.pending, 1)
+    assert.equal(readFileSync(body, 'utf8'), 'ONE\nkeep\ntwo\n')
+    const rest = await decide('reject', next.id, partial.rev)
+    assert.equal(rest.accepted, 1)
+    assert.equal(rest.rejected, 1)
+    assert.equal(rest.pending, 0)
+    assert.equal(readFileSync(body, 'utf8'), 'ONE\nkeep\ntwo\n')
+    const reverse = await decide('rollback', next.id, rest.rev)
+    assert.equal(reverse.source, next.id)
+    assert.equal(reverse.pending, 1)
+    assert.equal(reverse.accepted, 0)
+    assert.equal(readFileSync(body, 'utf8'), 'ONE\nkeep\ntwo\n')
+    const restored = await decide('accept', reverse.id, reverse.rev)
+    assert.equal(restored.accepted, 1)
+    assert.equal(readFileSync(body, 'utf8'), original)
     await worker.deactivate()
   } finally {
     if (old === undefined) delete process.env.HOME

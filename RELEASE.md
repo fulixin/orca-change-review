@@ -1,12 +1,12 @@
-# Change Review 0.2.3 · 变更审查
+# Change Review 0.2.4 · 变更审查
 
-Cody · MIT · `v0.2.3`
+Cody · MIT · `v0.2.4`
 
 ## 更新内容
 
-- 「接受全部待审」单击写入当前任务的所有待审段。执行中或无待审段时禁用，失败后可重新加载，不自动重放请求。
-- 整批拒绝、文件与段的接受或拒绝、创建回滚和恢复中断仍需确认。
-- GitHub 安装身份 fulixin.change-review 也可手动开启本次 Bot 监听。
+- 「接受本段」「拒绝全部待审」「创建回滚审查」与「接受全部待审」均单击执行。文件级操作、拒绝本段和恢复中断仍需确认。
+- 拒绝全部仅处理剩余待审段，不撤销已接受的修改。回滚只创建反向审查，另行接受后才恢复文件。
+- 执行中和无适用项时按钮禁用。双击不会重复提交，冲突后可重新加载核对。
 
 ## 安装与升级
 
@@ -14,9 +14,9 @@ Cody · MIT · `v0.2.3`
 
 ```sh
 # GitHub
-orca plugin install fulixin/orca-change-review@v0.2.3 --json
+orca plugin install fulixin/orca-change-review@v0.2.4 --json
 # Gitee
-orca plugin install 'https://gitee.com/fuxiaoxin89/orca-change-review.git#v0.2.3' --json
+orca plugin install 'https://gitee.com/fuxiaoxin89/orca-change-review.git#v0.2.4' --json
 ```
 
 遇到 approval_required 时请核实来源、版本、发布者及权限，确认信任后按 Orca 返回的指纹授权。用 `orca plugin list --environment local --json` 核实 GitHub 身份 fulixin.change-review 或 Gitee 身份 fuxiaoxin89.change-review。旧 Bot 规则中的安装路径不会自动迁移。

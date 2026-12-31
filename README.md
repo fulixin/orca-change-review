@@ -1,10 +1,10 @@
 # Change Review · 变更审查
 
-作者 Cody · [MIT 许可证](LICENSE) · [0.2.3 发布说明](RELEASE.md)
+作者 Cody · [MIT 许可证](LICENSE) · [0.2.4 发布说明](RELEASE.md)
 
 在隔离目录生成文本改动，在侧栏按段、文件或整批审查。接受后才写入项目，也可为已接受的改动创建回滚提案。
 
-0.2.3 要求 macOS、Orca ≥ 1.4.248、/usr/bin/python3 ≥ 3.9 和默认安装路径。插件、Bot 和 worker 需共用本机用户与 HOME。
+0.2.4 要求 macOS、Orca ≥ 1.4.248、/usr/bin/python3 ≥ 3.9 和默认安装路径。插件、Bot 和 worker 需共用本机用户与 HOME。
 
 **启用前请阅读 [Bot 接入说明](BOT-REVIEW.md)。** trusted-worker 以当前用户权限执行 Node 和 Python，即使 capabilities 为空也能读写文件。审查快照是本地明文。**自动追加默认关闭**，不影响人工审查。
 
@@ -19,13 +19,13 @@
 **GitHub** · [fulixin/orca-change-review](https://github.com/fulixin/orca-change-review)
 
 ```sh
-orca plugin install fulixin/orca-change-review@v0.2.3 --json
+orca plugin install fulixin/orca-change-review@v0.2.4 --json
 ```
 
 **Gitee** · [fuxiaoxin89/orca-change-review](https://gitee.com/fuxiaoxin89/orca-change-review)
 
 ```sh
-orca plugin install 'https://gitee.com/fuxiaoxin89/orca-change-review.git#v0.2.3' --json
+orca plugin install 'https://gitee.com/fuxiaoxin89/orca-change-review.git#v0.2.4' --json
 ```
 
 如返回 approval_required，请先核实仓库、版本、执行权限和文件，确认信任后再按 Orca 返回的本次指纹授权。也可在已核实的独立仓库根目录执行 `orca plugin install . --json`。目录安装身份为 local.change-review，GitHub 安装预期为 fulixin.change-review，Gitee 安装预期为 fuxiaoxin89.change-review。请先停用旧实例，避免共用队列和重复监听。旧 Bot 中写死的安装路径不会自动迁移，切换后须由用户核对。其他发布者的安装路径不启动监听。
@@ -65,7 +65,7 @@ submit 冻结候选，后续副本修改无效。pending、accepted、rejected �
 
 ## 面板操作
 
-侧栏「变更审查」手动刷新，按项目路径与任务编号核对指令、来源和时间。每页 50 项，筛选作用于本页。点击文件展开原文删除行和候选新增行。↵ 表示换行，␍ 表示回车。行内加深标出共同前后缀之间的差异。分栏左旧右新。点击「接受全部待审」会立即将当前任务剩余的待审段写入项目，不再二次确认。执行中或没有待审段时该按钮禁用。若操作失败，点击「重新加载审查」核对实际状态后再决定是否重试。整批拒绝、按文件或段接受和拒绝仍需二次确认。模板和生成页建议整批接受，部分接受可能使二者不一致。历史展示原始提案和各段决定。创建回滚审查只生成反向提案，再次接受才实际恢复。部分审批后创建回滚只涉及已接受的内容，原任务其他待审段不会自动关闭。
+侧栏「变更审查」手动刷新，按项目路径与任务编号核对指令、来源和时间。每页 50 项，筛选作用于本页。点击文件展开原文删除行和候选新增行。↵ 表示换行，␍ 表示回车。行内加深标出共同前后缀之间的差异。分栏左旧右新。「接受本段」「接受全部待审」「拒绝全部待审」「创建回滚审查」均单击执行，无二次确认。接受会立即写入项目，整批拒绝只将剩余待审段标为拒绝。执行中或没有适用内容时按钮不可用。失败时点击「重新加载审查」核对状态后再决定是否重试。按文件接受或拒绝、拒绝本段和恢复中断前的文件仍需确认。模板和生成页建议整批接受，部分接受可能使二者不一致。历史展示原始提案和各段决定。创建回滚审查只生成反向提案，再次接受才实际恢复。部分审批后创建回滚只涉及已接受的内容，原任务其他待审段不会自动关闭。
 
 ## 安全边界
 
