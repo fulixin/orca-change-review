@@ -2,11 +2,10 @@
   "manifestVersion": 2,
   "id": "change-review",
   "name": "Change Review",
-  "license": "MIT",
-  "version": "0.2.4",
-  "description": "审查本地候选改动，可主动开启，自动向本机新 Bot 的 SOUL.md 追加审查规则。",
+  "version": "0.3.1",
+  "description": "审查本地候选改动，启用时自动向本机新 Bot 的 SOUL.md 追加审查规则。",
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.327"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -24,11 +23,31 @@
     "statusBarItems": [
       {
         "id": "bot-review",
-        "text": "Bot 追加已关闭",
+        "text": "Bot 审查待启动",
         "icon": "bot",
-        "tooltip": "在变更审查面板手动开启本次监听"
+        "tooltip": "监听本机新 Bot 并追加变更审查规则"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "diff",
+        "title": "变更审阅",
+        "extensions": [
+          ".orcareview"
+        ],
+        "entry": "src/editor.ts",
+        "priority": "default"
       }
     ]
   },
-  "capabilities": []
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    }
+  ]
 }

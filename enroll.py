@@ -11,7 +11,7 @@ import sys
 
 CLI = '/Applications/Orca.app/Contents/Resources/bin/orca'
 PLUGIN = Path(__file__).parent.parent.name
-SUPPORTED = ('local.change-review', 'fuxiaoxin89.change-review', 'fulixin.change-review')
+SUPPORTED = ('local.change-review', 'fuxiaoxin89.change-review')
 TITLE = '## 项目文件变更审查'
 RULE = """
 ## 项目文件变更审查
@@ -87,7 +87,7 @@ def enroll(bots, folder, expected, state):
             pass
 
 
-def reconcile(home, get_roster, baseline):
+def reconcile(home, get_roster):
     if home.resolve(strict=True) != home:
         raise PermissionError()
     with owned(None, home) as base, owned(base, '.orca') as orca, owned(orca, 'bots') as bots:
@@ -109,11 +109,14 @@ def reconcile(home, get_roster, baseline):
                         pending.setdefault(key, []).append((folder, entry))
                 except (OSError, TypeError, KeyError, ValueError):
                     continue
-            # Skip homes created while monitoring was off, on every opt-in.
-            if baseline:
+            # Never append during the initial inventory, even on upgrades.
+            marker = '.baseline-v1'
+            if marker not in done:
                 for key in pending:
                     with owned(state, key, os.O_CREAT | os.O_EXCL | os.O_WRONLY):
                         pass
+                with owned(state, marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY):
+                    pass
                 return True
             if not pending:
                 return True
@@ -141,6 +144,4 @@ if __name__ == '__main__':
     if (script.resolve() != script or script.parent.parent not in installed or
             not re.fullmatch('[a-f0-9]{64}', script.parent.name)):
         sys.exit(1)
-    if sys.argv[1:] not in (['baseline'], ['scan']):
-        sys.exit(1)
-    sys.exit(0 if reconcile(home, roster, sys.argv[1] == 'baseline') else 1)
+    sys.exit(0 if reconcile(home, roster) else 1)

@@ -12,17 +12,9 @@ type Item = Entry & {
   rejected: number
   interrupted: boolean
 }
-type FileChange = {
-  name: string
-  before: [string | null, number | null]
-  after: [string | null, number | null]
-  blocks: [number, number, number, number][]
-  states: string[]
-}
 type Detail = Entry & {
-  files: FileChange[]
-  journal?: unknown
-  events: [number, string, [number, number][]][]
+  files: ReturnType<typeof import('./view').summary>[]
+  journal?: boolean
 }
 type Page = { items: Item[]; total: number }
 const style = document.createElement('style')
@@ -41,50 +33,19 @@ button.card{text-align:left;width:100%;margin:4px 0;padding:10px}
 button.yes{background:#176647;color:white}button.no{color:var(--red)}
 body{--red:#b12632;--green:#126542}.dark body{--red:#ff9eaa;--green:#82dfac}
 article,details{margin:10px 0;padding:9px}summary{font-weight:600}
-section{margin:10px -5px;border-top:1px solid #8884}
-.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-pre{margin:0;white-space:pre-wrap;tab-size:2;font:12px/1.65 var(--orca-font-mono,monospace);padding:2px 5px;unicode-bidi:plaintext}
-.minus{background:#ed455321;color:var(--red)}.plus{background:#22b67121;color:var(--green)}
-mark{background:#ed45534a;color:inherit}.plus mark{background:#22b6714a}
+.stats{font-variant-numeric:tabular-nums;display:flex;gap:10px;flex-wrap:wrap}
+.plus{color:var(--green)}.minus{color:var(--red)}
 aside{background:#d7941922;padding:10px;border-radius:8px;margin:8px 0}
 main[aria-busy=true]{opacity:.6;pointer-events:none}
+.file-row{display:grid;grid-template-columns:28px minmax(0,1fr) auto 14px;gap:9px;align-items:center;width:100%;margin:0;padding:11px 4px;text-align:left;border:0;border-bottom:1px solid var(--orca-border,#8884);border-radius:0;background:transparent}
+.file-icon{width:25px;height:25px;display:grid;place-items:center;border-radius:6px;background:#d9822922;color:#d98229;font-size:12px;font-weight:700}
+.file-main{min-width:0}.file-name{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.file-path{display:block;opacity:.7;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-stats{display:flex;gap:8px;white-space:nowrap;font-variant-numeric:tabular-nums}.file-arrow{opacity:.6;font-size:18px}
+.review-footer{display:flex;align-items:center;gap:8px;padding-top:12px;margin-top:5px;border-top:1px solid var(--orca-border,#8885)}.review-footer nav{margin:0}.review-footer strong{white-space:nowrap}
 `
 document.head.append(style)
 const root = document.createElement('main')
-const controls = document.createElement('main')
-document.body.append(controls, root)
-let changing = false
-async function enrollment(action = 'status') {
-  if (changing) return
-  changing = true
-  controls.replaceChildren()
-  node(controls, 'small', '正在核对 Bot 追加状态…')
-  try {
-    const { enabled, state } = await orca.plugin.request('enrollment', action) as {
-      enabled: boolean; state: string
-    }
-    controls.replaceChildren()
-    if (state === '登记中') setTimeout(() => void enrollment(), 750)
-    const bar = node(controls, 'header')
-    node(bar, 'strong', 'Bot 追加' + state)
-    button(bar, '刷新状态', () => void enrollment())
-    if (enabled) button(bar, '关闭追加', () => void enrollment('disable'))
-    else button(bar, '开启本次监听', () => {
-      controls.replaceChildren()
-      node(controls, 'aside', '允许监听本机 Bot 目录并向新 Bot 的 SOUL.md 追加审查规则？关闭面板后仍监听，重启插件后关闭。已写入的规则会保留。')
-      button(controls, '取消', () => void enrollment())
-      button(controls, '确认开启', () => void enrollment('enable'), 'yes')
-    })
-    if (state === '未启动' || state === '待检查')
-      node(controls, 'small', '请检查正式安装路径、Bot 目录和权限。')
-  } catch {
-    controls.replaceChildren()
-    node(controls, 'small', '无法确认 Bot 追加状态')
-    button(controls, '重试', () => void enrollment())
-  } finally {
-    changing = false
-  }
-}
+document.body.append(root)
 function node(parent: HTMLElement, tag: string, text = '', cls = '') {
   const e = document.createElement(tag)
   e.textContent = text
@@ -101,7 +62,7 @@ function button(p: HTMLElement, label: string, act: (event: MouseEvent) => void,
 }
 let busy = false,
   historyTab = false,
-  split = false,
+  dirty = false,
   offset = 0,
   active = '',
   project = ''
@@ -125,7 +86,7 @@ async function refresh(id = '', run?: () => Promise<string>) {
   try {
     active = run ? await run() : id
     if (run) reloadId = active
-    if (active) detail(await request<Detail>('get', { id: active }))
+    if (active) detail(await request<Detail>('summary', { id: active }))
     else list(await request<Page>('list', { offset }))
   } catch (e) {
     root.replaceChildren()
@@ -135,6 +96,7 @@ async function refresh(id = '', run?: () => Promise<string>) {
   } finally {
     busy = false
     root.removeAttribute('aria-busy')
+    if (dirty) { dirty = false; void refresh(active) }
   }
 }
 function list(page: Page) {
@@ -203,173 +165,60 @@ function list(page: Page) {
     })
   node(foot, 'small', `共 ${page.total} 项 · 每页 50 项`)
 }
-const lines = (s: string | null) =>
-  s
-    ?.match(
-      /[^\n\r\v\f\x1c-\x1e\x85\u2028\u2029]*(?:\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]|$)/g,
-    )
-    ?.filter(Boolean) ?? []
-function line(
-  p: HTMLElement,
-  s: string | undefined,
-  other: string | undefined,
-  num: number,
-  plus: boolean,
-) {
-  if (s === undefined) {
-    if (split) node(p, 'div')
-    return
-  }
-  const a = Array.from(s),
-    b = Array.from(other ?? '')
-  let l = 0,
-    r = 0
-  while (l < a.length && a[l] === b[l]) l++
-  while (r < Math.min(a.length, b.length) - l && a.at(-1 - r) === b.at(-1 - r))
-    r++
-  const el = node(
-    p,
-    'pre',
-    num + (plus ? ' + ' : ' − '),
-    plus ? 'plus' : 'minus',
-  )
-  const visible = (v: string[]) =>
-    v.join('').replaceAll('\r', '␍').replaceAll('\n', '↵')
-  el.append(visible(a.slice(0, l)))
-  node(el, 'mark', visible(a.slice(l, a.length - r)))
-  el.append(visible(a.slice(a.length - r)))
-}
+let workspaceId = ''
 function detail(t: Detail) {
   root.replaceChildren()
   const top = node(root, 'header')
   button(top, '‹ 队列', () => refresh())
-  button(top, split ? '切换统一视图' : '切换分栏', () => {
-    split = !split
-    detail(t)
-  })
   button(top, '刷新', () => refresh(t.id))
   node(root, 'small', t.root)
   node(root, 'h2', t.task)
   node(root, 'small', date(t.time) + ' · ' + t.source)
-  node(root, 'small', t.id)
-  function action(
-    p: HTMLElement,
-    label: string,
-    op: 'accept' | 'reject' | 'rollback' | 'recover',
-    file?: number,
-    block?: number,
-  ) {
-    const direct = op === 'rollback' ||
-      (op === 'accept' && (file === undefined || block !== undefined)) ||
-      (op === 'reject' && file === undefined)
-    const execute = () => {
+  function action(p: HTMLElement, label: string, op: string, enabled = true) {
+    const control = button(p, label, event => {
+      if (event.detail > 1) return
       control.disabled = true
-      void refresh(direct ? t.id : '', async () => {
-        const data: Record<string, string | number> = { id: t.id, rev: t.rev }
-        if (file !== undefined) data.file = file
-        if (block !== undefined) data.block = block
-        return (await request<Item>(op, data)).id
+      void refresh(t.id, async () => (await request<Item>(op, { id: t.id, rev: t.rev })).id)
+    }, op === 'accept' ? 'yes' : op === 'reject' ? 'no' : '')
+    control.disabled = !enabled
+  }
+  if (t.journal) return action(root, '恢复中断前的文件', 'recover')
+  const pending = t.files.reduce((sum, f) => sum + f.remaining.count, 0)
+  const pendingFiles = t.files.filter(f => f.remaining.count > 0)
+  t.files.forEach((f, file) => {
+    if (!f.remaining.count) return
+    const slash = f.name.lastIndexOf('/')
+    const name = slash < 0 ? f.name : f.name.slice(slash + 1)
+    const relative = f.name
+    const card = button(root, '', event => {
+      if (event.detail > 1) return
+      card.disabled = true
+      void refresh(t.id, async () => {
+        await request('open', { workspaceId, id: t.id, rev: t.rev, file })
+        return t.id
       })
-    }
-    const control = button(
-      p,
-      label,
-      event => {
-        if (direct && event.detail > 1) return
-        root.querySelector('aside.confirm')?.remove()
-        if (direct) return execute()
-        const ask = node(
-          p, 'aside',
-          label + '？' + (op === 'reject' ? '只更新记录。' : '将修改项目磁盘文件。'),
-          'confirm',
-        )
-        button(ask, '取消', () => ask.remove())
-        button(ask, '确认', execute, 'yes')
-      },
-      op === 'accept' ? 'yes' : op === 'reject' ? 'no' : '',
-    )
-    return control
-  }
-  function choices(
-    p: HTMLElement,
-    scope: string,
-    file?: number,
-    block?: number,
-  ) {
-    const bar = node(p, 'nav')
-    action(bar, '接受' + scope, 'accept', file, block)
-    action(bar, '拒绝' + scope, 'reject', file, block)
-  }
-  if (t.journal) {
-    action(root, '恢复中断前的文件', 'recover')
-    return
-  }
-  const states = t.files.flatMap((f) => f.states)
-  const pending = states.includes('待审')
-  const batch = node(root, 'nav')
-  action(batch, '接受全部待审', 'accept').disabled = !pending
-  action(batch, '拒绝全部待审', 'reject').disabled = !pending
-  action(root, '创建回滚审查', 'rollback').disabled = !states.includes('接受')
-  node(
-    root,
-    'h3',
-    `${t.files.length} 个文件 · ${states.filter((s) => s === '待审').length} 段待审`,
-  )
-  t.files.forEach((f, n) => {
-    const box = node(root, 'details') as HTMLDetailsElement
-    box.open = n === 0
-    const a = lines(f.before[0]),
-      b = lines(f.after[0])
-    const title = node(
-      box,
-      'summary',
-      (f.before[0] === null ? '新增 ' : f.after[0] === null ? '删除 ' : '') +
-        f.name,
-    )
-    node(
-      title,
-      'span',
-      ' +' + f.blocks.reduce((sum, [, , k, l]) => sum + l - k, 0),
-      'plus',
-    )
-    node(
-      title,
-      'span',
-      ' −' + f.blocks.reduce((sum, [i, j]) => sum + j - i, 0),
-      'minus',
-    )
-    if (f.states.includes('待审')) choices(box, '本文件', n)
-    f.blocks.forEach(([i, j, k, l], m) => {
-      const part = node(box, 'section')
-      node(
-        part,
-        'small',
-        `第 ${m + 1} 段 · ${f.states[m]}　原 ${i + 1} → 新 ${k + 1}`,
-      )
-      if (i === j && k === l) node(part, 'small', '空文件')
-      for (let x = 0; x < Math.max(j - i, l - k); x++) {
-        const p = split ? node(part, 'div', '', 'row') : part
-        const left = i + x < j ? a[i + x] : undefined,
-          right = k + x < l ? b[k + x] : undefined
-        line(p, left, right, i + x + 1, false)
-        line(p, right, left, k + x + 1, true)
-      }
-      if (f.states[m] === '待审') choices(part, '本段', n, m)
-      else action(part, '接受本段', 'accept', n, m).disabled = true
-    })
+    }, 'file-row')
+    node(card, 'span', '‹›', 'file-icon')
+    const info = node(card, 'span', '', 'file-main')
+    node(info, 'span', name, 'file-name')
+    node(info, 'small', relative, 'file-path')
+    const stats = node(card, 'span', '', 'file-stats')
+    node(stats, 'span', '+' + f.remaining.add, 'plus')
+    node(stats, 'span', '−' + f.remaining.del, 'minus')
+    node(card, 'span', '›', 'file-arrow')
   })
-  if (t.events.length) node(root, 'h3', '操作记录')
-  for (const [time, op, chosen] of t.events) {
-    node(
-      root,
-      'small',
-      date(time) +
-        ' ' +
-        (op === 'accept' ? '接受' : '拒绝') +
-        ' ' +
-        chosen.map(([n, m]) => t.files[n].name + ' #' + (m + 1)).join('、'),
-    )
-  }
+  if (!pendingFiles.length) node(root, 'aside', '本项没有待审文件')
+  const foot = node(root, 'footer', '', 'review-footer')
+  node(foot, 'strong', pendingFiles.length + ' 个文件待审')
+  const actions = node(foot, 'nav')
+  action(actions, '全部撤销', 'reject', !!pending)
+  action(actions, '全部保留', 'accept', !!pending)
+  if (t.files.some(f => f.accepted)) action(root, '创建回滚审查', 'rollback')
 }
-void enrollment()
+orca.on('workspace.changed', ({ context }) => { workspaceId = context?.workspaceId || '' })
+orca.plugin.on('reviewChanged', id => {
+  if (active && id !== active) return
+  if (busy) dirty = true
+  else void refresh(active)
+})
 void refresh()

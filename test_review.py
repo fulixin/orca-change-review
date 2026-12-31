@@ -135,6 +135,22 @@ class Review(unittest.TestCase):
         self.assertIn('error', self.panel('accept'))
         self.assertIn('示例甲', self.body.read_text())
 
+    def test_rename_empty_and_binary(self):
+        (self.root/'empty').touch()
+        self.cli('begin', '--root', str(self.root), '--task', '重命名', '--source', 'Bot',
+                 'empty', 'renamed')
+        self.key = self.result['id']
+        work = Path(self.result['work'])
+        (work/'empty').rename(work/'renamed')
+        self.assertEqual(self.cli('submit', self.key)['pending'], 2)
+        self.assertEqual(self.panel('accept')['accepted'], 2)
+        self.assertFalse((self.root/'empty').exists())
+        self.assertEqual((self.root/'renamed').read_bytes(), b'')
+        for binary in (bytes([0]), bytes([255])):
+            self.body.write_bytes(binary)
+            with self.assertRaises(ValueError):
+                review.snapshot(str(self.root), 'body.html')
+
     def test_new_delete(self):
         self.cli('begin', '--root', str(self.root), '--task', '生成', '--source', 'Bot',
                  'body.html', 'new.html')

@@ -6,6 +6,16 @@ import { fileURLToPath } from 'node:url'
 
 const script = fileURLToPath(new URL('../enroll.py', import.meta.url))
 
+function reconcile() {
+  return new Promise<boolean>((resolve) => {
+    execFile('/usr/bin/python3', ['-I', script], { timeout: 30000 },
+      (error) => {
+        if (error) console.warn('Bot review scan failed', error.code)
+        resolve(!error)
+      })
+  })
+}
+
 // Register before scanning so events during a scan trigger one more pass.
 export function listen(root: string, scan: () => Promise<boolean>, report: (ok: boolean) => void) {
   let closed = false
@@ -42,32 +52,14 @@ export function startEnrollment(report: (ok: boolean) => void) {
     // Only an installed, approved macOS plugin should touch the live homes.
     const version = dirname(script)
     const installed = ['orca', 'Orca'].some(app =>
-      ['local.change-review', 'fuxiaoxin89.change-review', 'fulixin.change-review'].some(key =>
+      ['local.change-review', 'fuxiaoxin89.change-review'].some(key =>
         dirname(version) === join(home, 'Library/Application Support', app, 'plugins', key)))
     if (process.platform !== 'darwin' || !installed || !/^[a-f0-9]{64}$/.test(basename(version)) ||
         realpathSync(script) !== script || realpathSync(root) !== root ||
         lstatSync(root).uid !== process.getuid?.()) {
       throw new Error('unavailable')
     }
-    let baseline = true
-    let child: ReturnType<typeof execFile> | undefined
-    let pending = Promise.resolve(true)
-    const stop = listen(root, () => {
-      pending = new Promise<boolean>((resolve) => {
-        child = execFile('/usr/bin/python3', ['-I', script, baseline ? 'baseline' : 'scan'],
-          { timeout: 30000 }, (error) => {
-            child = undefined
-            if (!error) baseline = false
-            resolve(!error)
-          })
-      })
-      return pending
-    }, report)
-    return async () => {
-      stop()
-      child?.kill()
-      await pending
-    }
+    return listen(root, reconcile, report)
   } catch {
     console.warn('Bot review watcher unavailable: check installed path, home ownership and watch access')
     report(false)

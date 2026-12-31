@@ -8,14 +8,12 @@ import { setImmediate as tick } from 'node:timers/promises'
 class Element {
   children: Element[] = []
   parent?: Element
+  id = ''
   textContent = ''
   className = ''
   disabled = false
   onclick?: (event: { detail: number }) => void
-  append(...children: (Element | string)[]) {
-    for (const child of children) this.attach(child)
-  }
-  attach(child: Element | string) {
+  append(child: Element | string) {
     if (typeof child === 'string') return
     child.parent = this
     this.children.push(child)
@@ -27,11 +25,8 @@ class Element {
   add() {}
   setAttribute() {}
   removeAttribute() {}
+  scrollIntoView() {}
   click(detail = 1) { if (!this.disabled) this.onclick?.({ detail }) }
-  querySelector(selector: string) {
-    assert.equal(selector, 'aside.confirm')
-    return this.find(e => e.className === 'confirm')
-  }
   find(match: (el: Element) => boolean): Element | undefined {
     if (match(this)) return this
     for (const child of this.children) {
@@ -41,114 +36,148 @@ class Element {
   }
 }
 
-async function mount(states = ['待审'], journal = false) {
+type Request = Record<string, unknown>
+async function mount(editor: boolean, journal = false) {
   const body = new Element()
-  const task = {
-    id: 'current', rev: 2, root: '/demo', task: 'demo', pending: 1, events: [], journal,
-    files: states.map((state, i) => ({
-      name: String(i), states: [state], before: ['a'], after: ['b'], blocks: [[0,1,0,1]],
-    })),
-  }
-  const decisions: unknown[] = []
-  let finish!: (result: string) => void
-  let failGet = false
-  async function request(_: string, q: { op: string; id: string }) {
-    if (_ === 'enrollment') {
-      assert.equal(String(q), 'status')
-      return { enabled: false, state: '已关闭' }
-    }
+  const calls: Request[] = []
+  const replies: ((r: object) => void)[] = []
+  const handlers = new Map<string, (data: unknown) => void>()
+  const on = (event: string, callback: (data: unknown) => void) => handlers.set(event, callback)
+  const file = { kind: '修改', name: 'src/demo.ts', count: 2, add: 2, del: 1,
+    accepted: 0, remaining: { count: 2, add: 2, del: 1 } }
+  const completed = { ...file, name: 'closed.ts', count: 1, accepted: 1,
+    remaining: { count: 0, add: 0, del: 0 } }
+  const task = { id: 'current', rev: 2, root: '/demo', task: 'demo', pending: 2, journal, files: [file, completed] }
+  const page = { ...file, root: task.root, id: task.id, file: 0, rev: 2, session: 'abc',
+    count: 2, next: null, total: 2,
+    blockOffsets: [{ block: 0, offset: 0, state: '待审' }, { block: 1, offset: 1, state: '待审' }],
+    rows: [
+      { state: '待审', block: 0, left: { number: 1, text: '<old>', continued: false },
+        right: { number: 1, text: 'new', continued: false } },
+      { state: '待审', block: 1, left: { number: 2, text: 'before', continued: false },
+        right: { number: 2, text: 'after', continued: false } },
+    ] }
+  function request(_: string, q: Request) {
     if (q.op === 'list') return JSON.stringify({ items: [task], total: 1 })
-    if (q.op === 'get') {
-      if (failGet) {
-        failGet = false
-        throw Error('读取失败')
-      }
-      return JSON.stringify(q.id === 'reverse'
-        ? { ...task, id: q.id, task: '回滚 · demo', files: [task.files[0]] }
-        : task)
-    }
-    decisions.push(q)
-    return new Promise<string>(resolve => { finish = resolve })
+    if (q.op === 'summary') return JSON.stringify(task)
+    calls.push(q)
+    return new Promise<string>(resolve => replies.push(r => resolve(JSON.stringify(r))))
   }
-  const source = readFileSync(new URL('./panel.ts', import.meta.url), 'utf8')
-  runInNewContext(stripTypeScriptTypes(source), {
-    document: { head: new Element(), body, createElement: () => new Element() },
-    Option: Element, orca: { plugin: { request } },
+  const source = readFileSync(new URL(editor ? './editor.ts' : './panel.ts', import.meta.url), 'utf8')
+  runInNewContext(stripTypeScriptTypes(source.replace(/^import type .*$/m, '')), {
+    document: { head: new Element(), body, createElement: () => new Element(),
+      getElementById: (id: string) => body.find(e => e.id === id) },
+    Option: Element, orca: { on, plugin: { request, on },
+      document: { onDidChange: (cb: () => void) => on('document', cb) } },
   })
+  const emit = (name: string, data?: unknown) => handlers.get(name)?.(data)
+  emit('workspace.changed', { context: { workspaceId: 'folder:bot' } })
   const find = (label: string) => body.find(e => e.textContent === label)
   await tick()
-  assert.equal(!!find('开启本次监听'), true)
-  find('demo')!.click()
+  if (editor) {
+    emit('document', { content: { kind: 'text', text: 'a'.repeat(48) } })
+    replies.shift()!(page)
+    calls.length = 0
+  } else find('demo')!.click()
   await tick()
-  return {
-    find, decisions, task, body,
-    respond(value: object, loseRead = false) {
-      failGet = loseRead
-      finish(JSON.stringify(value))
-    },
-  }
+  return { calls, find, replies, emit, page, body, file }
 }
 
-for (const [label, op] of [
-  ['接受全部待审', 'accept'], ['接受本段', 'accept'],
-  ['拒绝全部待审', 'reject'], ['创建回滚审查', 'rollback'],
+test('sidebar shows the pending-file summary and targets the current Bot', async () => {
+  const { calls, find, body } = await mount(false)
+  for (const label of ['demo.ts', 'src/demo.ts', '+2', '−1', '1 个文件待审',
+    '全部撤销', '全部保留', '‹›']) assert.equal(!!find(label), true)
+  assert.equal(find('closed.ts'), undefined)
+  assert.equal(find('1 块'), undefined)
+  body.find(e => e.className === 'file-row')!.click()
+  assert.equal(calls[0].op, 'open')
+  assert.equal(calls[0].workspaceId, 'folder:bot')
+})
+
+for (const { label, op, editor, journal = false, block } of [
+  { label: '全部保留', op: 'accept', editor: false },
+  { label: '全部撤销', op: 'reject', editor: false },
+  { label: '恢复中断前的文件', op: 'recover', editor: false, journal: true },
+  { label: '保留', op: 'accept', editor: true },
+  { label: '撤销', op: 'reject', editor: true },
+  { label: 'Y', op: 'accept', editor: true, block: 1 },
+  { label: 'N', op: 'reject', editor: true, block: 0 },
 ]) {
-  test(label + ' submits once, can reload after failure, and clears stale prompts', async () => {
-    const { find, decisions, task, respond, body } = await mount(['待审', '接受'])
-    find('拒绝本段')!.click()
-    const action = find(label)!
-    action.click()
-    assert.equal(body.querySelector('aside.confirm'), undefined)
-    assert.equal(find('取消'), undefined)
-    assert.equal(find('确认'), undefined)
-    assert.equal(action.disabled, true)
-    action.click()
-    find('接受全部待审')!.click()
-    assert.equal(decisions.length, 1)
-    const scope = label === '接受本段' ? { file: 0, block: 0 } : {}
-    assert.equal(JSON.stringify(decisions[0]), JSON.stringify({ op, id: 'current', rev: 2, ...scope }))
-    respond({ error: '基线冲突' })
+  test(label + ' is single click and rejects repeat input', async () => {
+    const { calls, find, replies, body } = await mount(editor, journal)
+    const blockElement = block === undefined ? undefined : body.find(e => e.id === 'block-' + block)
+    const control = blockElement ? blockElement.find(e => e.textContent === label)! : find(label)!
+    control.click()
+    control.click()
+    control.click(2)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].op, op)
+    assert.equal(calls[0].block, block)
+    assert.equal(calls[0].file, editor ? 0 : undefined)
+    assert.equal(calls[0].rev, 2)
+    replies.shift()!({ error: '基线冲突' })
     await tick()
     assert.equal(!!find('Error: 基线冲突'), true)
-    find('重新加载审查')!.click()
-    await tick()
-    assert.equal(find(label)!.disabled, false)
-    assert.equal(decisions.length, 1)
-    find(label)!.click()
-    assert.equal(decisions.length, 2)
-    if (op === 'rollback') {
-      respond({ id: 'reverse' }, true)
-      await tick()
-      find('重新加载审查')!.click()
-      await tick()
-      assert.equal(!!find('回滚 · demo'), true)
-      assert.equal(find('创建回滚审查')!.disabled, true)
-      find('接受全部待审')!.click(2)
-    } else {
-      task.files[0].states[0] = op === 'reject' ? '拒绝' : '接受'
-      task.rev++
-      respond({ id: task.id, pending: 0 })
-      await tick()
-      for (const name of ['接受本段', '接受全部待审', '拒绝全部待审']) {
-        assert.equal(find(name)!.disabled, true)
-        find(name)!.click()
-      }
-    }
-    assert.equal(decisions.length, 2)
+    assert.equal(!!find('重新加载审查'), true)
   })
 }
 
-test('file decisions, hunk rejection and recovery still require confirmation', async () => {
-  const { find, decisions } = await mount()
-  assert.equal(find('创建回滚审查')!.disabled, true)
-  for (const label of ['接受本文件', '拒绝本段', '拒绝本文件']) {
-    find(label)!.click()
-    assert.equal(!!find('确认'), true)
-    find('取消')!.click()
-    assert.equal(decisions.length, 0)
-  }
-  const interrupted = await mount(['待审'], true)
-  interrupted.find('恢复中断前的文件')!.click()
-  assert.equal(!!interrupted.find('确认'), true)
-  assert.equal(interrupted.decisions.length, 0)
+test('editor shows the unified review and block navigation, then ignores late data after Bot switch', async () => {
+  const { calls, find, replies, emit, page, body } = await mount(true)
+  assert.equal(!!find('demo.ts'), true)
+  assert.equal(!!find('src'), true)
+  assert.equal(!!find('变更已完成，请确认是否采纳。'), true)
+  assert.equal(!!body.find(e => e.className === 'deleted'), true)
+  assert.equal(!!body.find(e => e.className === 'added'), true)
+  assert.equal(body.find(e => e.className === 'row'), undefined)
+  assert.equal(!!find('1 / 2'), true)
+  assert.equal(find('↑ 上一处')?.disabled, true)
+  assert.equal(find('下一处 ↓')?.disabled, false)
+  assert.equal(!!find('<old>'), true)
+  find('下一处 ↓')!.click()
+  await tick()
+  assert.equal(calls[0].op, 'page')
+  assert.equal(calls[0].offset, 1)
+  replies.shift()!({ ...page, rows: [page.rows[1]] })
+  await tick()
+  assert.equal(!!find('2 / 2'), true)
+  assert.equal(find('↑ 上一处')?.disabled, false)
+  find('Y')!.click()
+  emit('reviewChanged', 'current')
+  replies.shift()!({ rev: 3 })
+  await tick()
+  assert.equal(calls[1].op, 'accept')
+  assert.equal(calls[1].block, 1)
+  assert.equal(calls[2].op, 'page')
+  replies.shift()!({ ...page, rev: 3, remaining: { count: 1, add: 1, del: 0 },
+    blockOffsets: [{ block: 0, offset: 0, state: '待审' }], rows: [page.rows[0]], total: 1 })
+  await tick()
+  assert.equal(!!find('保留'), true)
+  assert.equal(!!find('1 / 2'), true)
+  emit('reviewChanged', 'current')
+  await tick()
+  assert.equal(calls[3].op, 'page')
+  emit('workspace.changed', { context: null })
+  replies.shift()!(page)
+  await tick()
+  assert.equal(find('<old>'), undefined)
+  assert.equal(!!find('请在变更审查中选择文件'), true)
+})
+
+test('sidebar updates counts and opens a rollback proposal without applying it', async () => {
+  const { emit, find, calls, replies, file } = await mount(false)
+  file.accepted = 1
+  file.remaining.count = 0
+  file.remaining.add = 0
+  file.remaining.del = 0
+  emit('reviewChanged', 'current')
+  await tick()
+  assert.equal(!!find('0 个文件待审'), true)
+  assert.equal(find('全部保留')?.disabled, true)
+  assert.equal(find('src/demo.ts'), undefined)
+  find('创建回滚审查')!.click()
+  assert.equal(calls[0].op, 'rollback')
+  replies.shift()!({ id: 'reverse' })
+  await tick()
+  assert.equal(calls.length, 1)
 })

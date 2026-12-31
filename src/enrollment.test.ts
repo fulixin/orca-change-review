@@ -24,22 +24,19 @@ const fixture = () => {
     roster.push(bot)
     return path
   }
-  let baseline = true
-  function scan(reset = false) {
+  function scan() {
     const code = [
       'import json,runpy,sys,pathlib',
       "enroll=runpy.run_path(sys.argv[1])['reconcile']",
-      'print(enroll(pathlib.Path(sys.argv[2]),lambda:json.loads(sys.argv[3]),sys.argv[4]=="baseline"))',
+      'print(enroll(pathlib.Path(sys.argv[2]),lambda:json.loads(sys.argv[3])))',
     ].join('\n')
-    const ok = execFileSync('/usr/bin/python3',
-      ['-I', '-c', code, script, home, JSON.stringify(roster), baseline || reset ? "baseline" : "scan"], { encoding: 'utf8' }).trim() === 'True'
-    if (ok) baseline = false
-    return ok
+    return execFileSync('/usr/bin/python3',
+      ['-I', '-c', code, script, home, JSON.stringify(roster)], { encoding: 'utf8' }).trim() === 'True'
   }
   return { home, root, create, scan, roster }
 }
 
-test('opt-in, real event, stop and skip homes created while disabled', async () => {
+test('startup, real file event, first read race and restart without a panel', async () => {
   const { home, root, create, scan } = fixture()
   const old = create('existing1')
   let done!: () => void
@@ -61,15 +58,9 @@ test('opt-in, real event, stop and skip homes created while disabled', async () 
     assert.equal(readFileSync(path, 'utf8'), text)
     writeFileSync(path, 'user removed')
     const offline = create('offline1')
-    await new Promise(resolve => setTimeout(resolve, 80))
-    assert.equal(readFileSync(offline, 'utf8'), 'original\r\n')
-    assert.equal(scan(true), true)
-    assert.equal(readFileSync(path, 'utf8'), 'user removed')
-    assert.equal(readFileSync(offline, 'utf8'), 'original\r\n')
-    const later = create('laterbot')
     assert.equal(scan(), true)
-    assert.equal(readFileSync(offline, 'utf8'), 'original\r\n')
-    assert.equal(readFileSync(later, 'utf8').includes('项目文件变更审查'), true)
+    assert.equal(readFileSync(path, 'utf8'), 'user removed')
+    assert.equal(readFileSync(offline, 'utf8').includes('项目文件变更审查'), true)
   } finally {
     stop()
     rmSync(home, { recursive: true, force: true })
@@ -109,7 +100,7 @@ test('skip stale, remote, baseline, linked and duplicate homes', () => {
 
 test('installed entry starts Python with either macOS data directory spelling', () => {
   if (process.platform !== 'darwin') return
-  for (const app of ['orca', 'Orca']) for (const key of ['local.change-review', 'fuxiaoxin89.change-review', 'fulixin.change-review']) {
+  for (const app of ['orca', 'Orca']) for (const key of ['local.change-review', 'fuxiaoxin89.change-review']) {
     const { home } = fixture()
     try {
       const dir = join(home, 'Library/Application Support', app,
@@ -122,32 +113,12 @@ test('installed entry starts Python with either macOS data directory spelling', 
         "import runpy,os; print(runpy.run_path(os.path.abspath('enroll.py'))['RULE'])"],
         { cwd: dir, env: { ...process.env, HOME: home }, encoding: 'utf8' })
       assert.equal(rule.includes('plugins/' + key + '/'), true)
-      // Node's native TS loader needs an explicit extension for this fixture.
-      writeFileSync(join(dir, 'src/worker.ts'),
-        readFileSync(new URL('./worker.ts', import.meta.url), 'utf8')
-          .replace("from './enrollment'", "from './enrollment.ts'"))
       const program = `
-        import activate, { deactivate } from './src/worker.ts'
-        import assert from 'node:assert/strict'
-        import { existsSync } from 'node:fs'
-        import { setTimeout as delay } from 'node:timers/promises'
-        const handlers = {}
-        const api = { host: { call: async () => {} },
-          panels: { handle: (key, fn) => handlers[key] = fn } }
-        activate(api)
-        const request = action => handlers.enrollment(action)
-        assert.equal((await request('status')).enabled, false)
-        assert.equal(existsSync(process.env.HOME + '/.orca-bot-review'), false)
-        assert.equal((await request('enable')).enabled, true)
-        for (let i = 0; i < 100 && (await request('status')).state === '登记中'; i++) await delay(30)
-        assert.equal((await request('status')).state, '监听中')
-        assert.equal((await request('disable')).state, '已关闭')
-        assert.equal((await request('status')).enabled, false)
-        await request('enable')
-        await deactivate()
-        activate(api)
-        assert.equal((await request('status')).enabled, false)
-        await deactivate()
+        import { startEnrollment } from './src/enrollment.ts'
+        const stop = startEnrollment(ok => {
+          if (!ok) process.exitCode = 1
+          queueMicrotask(() => stop?.())
+        })
       `
       execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', program],
         { cwd: dir, env: { ...process.env, HOME: home }, timeout: 10000 })
