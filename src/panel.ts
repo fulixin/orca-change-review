@@ -34,7 +34,8 @@ h2{font-size:16px;margin:8px 0}h3{font-size:13px;margin:14px 0 6px}
 small{display:block;opacity:.76;font-size:11px} strong{flex:1}
 button,select,article,details{color:inherit;background:var(--orca-card);border:1px solid var(--orca-border,#8885);border-radius:7px;padding:5px 9px;max-width:100%}
 button,select,summary{cursor:pointer;font:inherit}
-button:hover,summary:hover{filter:brightness(1.12);text-decoration:underline}
+button:disabled{opacity:.5;cursor:default}
+button:enabled:hover,summary:hover{filter:brightness(1.12);text-decoration:underline}
 button:focus-visible{outline:2px solid #539bf5}
 button.card{text-align:left;width:100%;margin:4px 0;padding:10px}
 button.yes{background:#176647;color:white}button.no{color:var(--red)}
@@ -92,9 +93,9 @@ function node(parent: HTMLElement, tag: string, text = '', cls = '') {
   return e
 }
 function button(p: HTMLElement, label: string, act: () => void, cls = '') {
-  const el = node(p, 'button', label, cls)
+  const el = node(p, 'button', label, cls) as HTMLButtonElement
   el.onclick = () => {
-    if (!busy) act()
+    if (!busy && !el.disabled) act()
   }
   return el
 }
@@ -127,6 +128,7 @@ async function refresh(id = '', run?: () => Promise<string>) {
   } catch (e) {
     root.replaceChildren()
     node(root, 'aside', String(e))
+    if (id && run) button(root, '重新加载审查', () => refresh(id))
     button(root, '重新加载队列', () => refresh())
   } finally {
     busy = false
@@ -307,7 +309,18 @@ function detail(t: Detail) {
     return
   }
   const states = t.files.flatMap((f) => f.states)
-  if (states.includes('待审')) choices(root, '全部待审')
+  const pending = states.includes('待审')
+  const batch = node(root, 'nav')
+  const acceptAll = button(batch, '接受全部待审', () => {
+    root.querySelector('aside.confirm')?.remove()
+    acceptAll.disabled = true
+    // Reload from the worker after a decision. Never replay a failed request.
+    void refresh(t.id, async () =>
+      (await request<Item>('accept', { id: t.id, rev: t.rev })).id,
+    )
+  }, 'yes')
+  acceptAll.disabled = !pending
+  if (pending) action(batch, '拒绝全部待审', 'reject')
   if (states.includes('接受')) action(root, '创建回滚审查', 'rollback')
   node(
     root,

@@ -3,7 +3,7 @@
   "id": "change-review",
   "name": "Change Review",
   "license": "MIT",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "审查本地候选改动，可主动开启，自动向本机新 Bot 的 SOUL.md 追加审查规则。",
   "engines": {
     "orca": ">=1.4.248"

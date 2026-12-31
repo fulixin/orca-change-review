@@ -11,7 +11,7 @@ import sys
 
 CLI = '/Applications/Orca.app/Contents/Resources/bin/orca'
 PLUGIN = Path(__file__).parent.parent.name
-SUPPORTED = ('local.change-review', 'fuxiaoxin89.change-review')
+SUPPORTED = ('local.change-review', 'fuxiaoxin89.change-review', 'fulixin.change-review')
 TITLE = '## 项目文件变更审查'
 RULE = """
 ## 项目文件变更审查

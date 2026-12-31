@@ -42,7 +42,7 @@ export function startEnrollment(report: (ok: boolean) => void) {
     // Only an installed, approved macOS plugin should touch the live homes.
     const version = dirname(script)
     const installed = ['orca', 'Orca'].some(app =>
-      ['local.change-review', 'fuxiaoxin89.change-review'].some(key =>
+      ['local.change-review', 'fuxiaoxin89.change-review', 'fulixin.change-review'].some(key =>
         dirname(version) === join(home, 'Library/Application Support', app, 'plugins', key)))
     if (process.platform !== 'darwin' || !installed || !/^[a-f0-9]{64}$/.test(basename(version)) ||
         realpathSync(script) !== script || realpathSync(root) !== root ||

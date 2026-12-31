@@ -109,7 +109,7 @@ test('skip stale, remote, baseline, linked and duplicate homes', () => {
 
 test('installed entry starts Python with either macOS data directory spelling', () => {
   if (process.platform !== 'darwin') return
-  for (const app of ['orca', 'Orca']) for (const key of ['local.change-review', 'fuxiaoxin89.change-review']) {
+  for (const app of ['orca', 'Orca']) for (const key of ['local.change-review', 'fuxiaoxin89.change-review', 'fulixin.change-review']) {
     const { home } = fixture()
     try {
       const dir = join(home, 'Library/Application Support', app,
